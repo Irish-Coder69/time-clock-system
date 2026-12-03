@@ -1362,11 +1362,6 @@ class TimeClockGUI:
                                       command=self.clock_in, cursor='hand2', pady=15)
         self.clock_in_btn.pack(fill=tk.X, pady=(0, 10))
         
-        self.clock_out_btn = tk.Button(button_frame, text="🔴 CLOCK OUT", font=('Segoe UI', 12, 'bold'),
-                                       bg=self.danger_color, fg='white', relief=tk.FLAT,
-                                       command=self.clock_out, cursor='hand2', pady=15)
-        self.clock_out_btn.pack(fill=tk.X, pady=(0, 10))
-        
         # Break Buttons
         self.start_break_btn = tk.Button(button_frame, text="☕ START BREAK", font=('Segoe UI', 11, 'bold'),
                                         bg=self.accent_color, fg='white', relief=tk.FLAT,
@@ -1376,7 +1371,12 @@ class TimeClockGUI:
         self.end_break_btn = tk.Button(button_frame, text="⏸️ END BREAK", font=('Segoe UI', 11, 'bold'),
                                       bg="#95a5a6", fg='white', relief=tk.FLAT,
                                       command=self.end_break, cursor='hand2', pady=12)
-        self.end_break_btn.pack(fill=tk.X)
+        self.end_break_btn.pack(fill=tk.X, pady=(0, 10))
+
+        self.clock_out_btn = tk.Button(button_frame, text="🔴 CLOCK OUT", font=('Segoe UI', 12, 'bold'),
+                           bg=self.danger_color, fg='white', relief=tk.FLAT,
+                           command=self.clock_out, cursor='hand2', pady=15)
+        self.clock_out_btn.pack(fill=tk.X)
         
         # Right Panel - Time Entries
         right_panel = ttk.Frame(tab)
