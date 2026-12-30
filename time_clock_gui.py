@@ -858,7 +858,10 @@ class TimeClockData:
             return False, "Employee not found!"
 
         balance_key = self.leave_balance_key(leave_type)
-        if balance_key is None:
+        if leave_type == "Holiday Pay":
+            if start_date != end_date or not 0 < hours <= 24:
+                return False, "For holiday pay, select the same start and end date and enter up to 24 positive hours."
+        elif balance_key is None:
             return False, "Invalid leave type!"
         if hours <= 0:
             return False, "Leave hours must be greater than zero!"
@@ -868,7 +871,7 @@ class TimeClockData:
         # Check balance
         current_balance = employee.get(balance_key, 0)
         
-        if current_balance < hours:
+        if balance_key is not None and current_balance < hours:
             return False, f"Insufficient {leave_type} balance! Available: {current_balance:.2f} hours"
         
         existing_request_ids = (
@@ -912,15 +915,18 @@ class TimeClockData:
         
         # Deduct from balance
         balance_key = self.leave_balance_key(request["leave_type"])
-        if balance_key is None:
+        if balance_key is not None:
+            employee[balance_key] = employee.get(balance_key, 0) - request["hours"]
+        elif request["leave_type"] != "Holiday Pay":
             return False, "Invalid leave type!"
-        employee[balance_key] = employee.get(balance_key, 0) - request["hours"]
         
         request["status"] = "Approved"
         request["approved_by"] = approver_name
         request["approved_date"] = datetime.now().strftime('%m/%d/%Y')
         
         self.save_data()
+        if balance_key is None:
+            return True, f"Holiday pay approved: {request['hours']} hours at the regular rate."
         return True, f"Leave request approved! {request['hours']} hours deducted from {request['leave_type']} balance"
     
     def deny_leave_request(self, request_id: int, approver_name: str, reason: str = ""):
@@ -952,7 +958,10 @@ class TimeClockData:
             return False, "Employee not found!"
 
         balance_key = self.leave_balance_key(leave_type)
-        if balance_key is None:
+        if leave_type == "Holiday Pay":
+            if start_date != end_date or not 0 < hours <= 24:
+                return False, "For holiday pay, select the same start and end date and enter up to 24 positive hours."
+        elif balance_key is None:
             return False, "Invalid leave type!"
         if hours <= 0:
             return False, "Leave hours must be greater than zero!"
@@ -975,7 +984,7 @@ class TimeClockData:
             old_employee[old_balance_key] = old_balance + float(request.get("hours", 0) or 0)
 
         employee = self.data["employees"][employee_id]
-        if was_approved:
+        if was_approved and balance_key is not None:
             available_balance = float(employee.get(balance_key, 0) or 0)
             if available_balance < hours:
                 if old_balance is not None:
@@ -1470,7 +1479,7 @@ class TimeClockGUI:
         leave_type_frame = ttk.Frame(left_frame)
         leave_type_frame.grid(row=1, column=1, sticky=(tk.W, tk.E), pady=5)
         
-        self.leave_type_combo = ttk.Combobox(leave_type_frame, state='readonly', width=15, values=["PTO", "Sick", "Vacation"])
+        self.leave_type_combo = ttk.Combobox(leave_type_frame, state='readonly', width=15, values=["PTO", "Sick", "Vacation", "Holiday Pay"])
         self.leave_type_combo.pack(side=tk.LEFT)
         self.leave_type_combo.current(0)
         self.leave_type_combo.bind('<<ComboboxSelected>>', self.update_leave_balance)
@@ -3912,7 +3921,7 @@ class TimeClockGUI:
         
         with open(filename, 'w', newline='') as csvfile:
             fieldnames = ['Name', 'Date', 'Total Hours', 'Regular Hours', 'Overtime Hours', 
-                         'Hourly Rate', 'OT Rate', 'Regular Pay', 'Overtime Pay', 'Gross Pay']
+                         'Hourly Rate', 'OT Rate', 'Regular Pay', 'Overtime Pay', 'Gross Pay', 'Entry Type']
             writer = csv.DictWriter(csvfile, fieldnames=fieldnames)
             
             writer.writeheader()
@@ -3927,7 +3936,8 @@ class TimeClockGUI:
                     'OT Rate': entry['overtime_rate'],
                     'Regular Pay': entry['regular_pay'],
                     'Overtime Pay': entry['overtime_pay'],
-                    'Gross Pay': entry['gross_pay']
+                    'Gross Pay': entry['gross_pay'],
+                    'Entry Type': entry.get('leave_type', 'Work')
                 })
         
         messagebox.showinfo("Success", f"Payroll report exported to {filename}")
@@ -4011,6 +4021,9 @@ class TimeClockGUI:
             return
         
         leave_type = self.leave_type_combo.get()
+        if leave_type == "Holiday Pay":
+            self.leave_balance_label.config(text="No balance deducted")
+            return
         balance_key = f"{leave_type.lower()}_balance"
         balance = employee.get(balance_key, 0)
         
@@ -4271,7 +4284,7 @@ class TimeClockGUI:
             leave_type_combo = ttk.Combobox(
                 edit_frame,
                 state='readonly',
-                values=["PTO", "Sick", "Sick Leave", "Vacation"],
+                values=["PTO", "Sick", "Sick Leave", "Vacation", "Holiday Pay"],
                 width=35,
             )
             leave_type_combo.set(record.get("leave_type", "PTO"))
