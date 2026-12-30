@@ -1,14 +1,30 @@
 """Shared filesystem paths for Time Clock."""
 
 from pathlib import Path
+import json
 import os
 import shutil
 import sys
+import tempfile
 
 
 APP_NAME = "Time Clock"
 DATA_FILENAME = "time_clock_data.json"
 BACKUP_FOLDER_NAME = "Backup Data"
+
+
+def save_data_file(path, data):
+    temporary_path = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", dir=Path(path).parent, delete=False) as output:
+            temporary_path = Path(output.name)
+            json.dump(data, output, indent=2)
+            output.flush()
+            os.fsync(output.fileno())
+        os.replace(temporary_path, path)
+    finally:
+        if temporary_path is not None:
+            temporary_path.unlink(missing_ok=True)
 
 
 def get_app_storage_dir() -> Path:

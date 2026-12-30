@@ -11,8 +11,8 @@ This project can be packaged into a standard Windows setup installer.
 
 Install these on the build machine:
 
-- Python 3
-- PyInstaller: `python -m pip install pyinstaller tkcalendar`
+- Python 3.10 or newer
+- PyInstaller and runtime dependencies: `python -m pip install pyinstaller -r requirements.txt`. Use the project's `.venv` when present; the build script prefers it.
 - Inno Setup
 
 ## Build steps
@@ -25,7 +25,7 @@ Install these on the build machine:
    - Produce `installer_output\TimeClockSetup-<version>.exe`
 4. Run `publish_release.bat` to publish the matching GitHub Release tagged `v<APP_VERSION>`.
 
-If Inno Setup is not installed, the script still builds the app and reports that installer compilation was skipped.
+If Inno Setup is not installed, the script still builds the app but returns a failure because no installer was produced.
 
 ## Release notes
 

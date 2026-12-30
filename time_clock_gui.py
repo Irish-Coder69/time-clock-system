@@ -5,6 +5,7 @@ Time Clock Program with GUI and Hourly Wage Tracking
 # pyright: reportMissingTypeStubs=false, reportUnknownParameterType=false, reportUnknownArgumentType=false, reportUnknownVariableType=false, reportUnknownMemberType=false, reportMissingParameterType=false, reportUnknownLambdaType=false, reportArgumentType=false, reportAssignmentType=false, reportAttributeAccessIssue=false, reportIndexIssue=false
 
 import json
+import math
 import calendar
 import os
 import shutil
@@ -20,13 +21,8 @@ from tkinter import ttk, messagebox, scrolledtext, simpledialog, filedialog
 from datetime import datetime, timedelta
 from typing import Dict, List, Optional
 
-try:
-    from tkcalendar import Calendar as TkCalendar, DateEntry
-except ImportError:
-    TkCalendar = None
-
-    class DateEntry(ttk.Frame):
-        """Fallback date picker when tkcalendar is unavailable."""
+class DateEntry(ttk.Frame):
+        """Date field with an on-demand calendar popup."""
 
         def __init__(self, master=None, **kwargs):
             width = kwargs.pop("width", 12)
@@ -38,6 +34,8 @@ except ImportError:
             self._date_var = tk.StringVar(value=self._format_date(self._current_date))
             self._entry = ttk.Entry(self, width=width, textvariable=self._date_var)
             self._entry.pack(side=tk.LEFT, fill=tk.X, expand=True)
+            self._entry.bind('<FocusOut>', self._commit_date)
+            self._entry.bind('<Return>', self._commit_date)
             self._button = ttk.Button(self, text="📅", width=2, command=self._open_calendar)
             self._button.pack(side=tk.LEFT, padx=(4, 0))
 
@@ -46,6 +44,15 @@ except ImportError:
 
         def _parse_date(self, text):
             return datetime.strptime(text.strip(), "%m/%d/%Y").date()
+
+        def _commit_date(self, event=None):
+            try:
+                selected = self._parse_date(self._date_var.get())
+            except ValueError:
+                self._sync_text()
+                return
+            self._set_current_date(selected)
+            self.event_generate('<<DateEntrySelected>>')
 
         def _sync_text(self):
             self._date_var.set(self._format_date(self._current_date))
@@ -80,7 +87,6 @@ except ImportError:
             calendar_firstweekday = 0 if starts_monday else 6
 
             today = self._current_date
-            month_var = tk.IntVar(value=today.month)
             year_var = tk.IntVar(value=today.year)
 
             container = ttk.Frame(popup, padding=10)
@@ -99,16 +105,17 @@ except ImportError:
             calendar_frame = ttk.Frame(container)
             calendar_frame.pack()
 
-            button_rows = []
-
             def refresh_calendar(*_):
+                try:
+                    year_value = int(year_var.get())
+                except (ValueError, tk.TclError):
+                    return
+                if not 1 <= year_value <= 9999:
+                    return
                 for child in calendar_frame.winfo_children():
                     child.destroy()
 
                 month_index = month_combo.current() + 1
-                year_value = int(year_var.get())
-                month_label = ttk.Label(container, text=f"{month_names[month_index - 1]} {year_value}", style="Header.TLabel")
-                month_label.pack_forget()
 
                 for column, weekday_name in enumerate(weekday_names):
                     display_index = (column + weekday_offset) % 7
@@ -125,6 +132,7 @@ except ImportError:
                         def choose_date(day_value=day, month_value=month_index, year_value=year_value):
                             self._set_current_date(datetime(year_value, month_value, day_value).date())
                             popup.destroy()
+                            self.event_generate('<<DateEntrySelected>>')
 
                         is_today = day == today.day and month_index == today.month and year_value == today.year
                         style = "Accent.TButton" if is_today else "TButton"
@@ -168,7 +176,7 @@ except ImportError:
         def insert(self, index, string):
             self._entry.insert(index, string)
 
-from time_clock_paths import get_backup_dir, get_data_file_path
+from time_clock_paths import get_backup_dir, get_data_file_path, save_data_file
 from time_clock_version import APP_NAME, APP_VERSION, GITHUB_REPO, is_newer_version
 
 
@@ -272,8 +280,7 @@ class TimeClockData:
     
     def save_data(self):
         """Save time clock data to JSON file"""
-        with open(self.data_file, 'w') as f:
-            json.dump(self.data, f, indent=2)
+        save_data_file(self.data_file, self.data)
     
     def add_employee(self, employee_id: str, first_name: str, middle_name: str, last_name: str, hourly_rate: float, overtime_rate: float, street: str = "", city: str = "", state: str = "", zip_code: str = "", phone: str = "", email: str = "", department: str = "", job_title: str = "", employee_type: str = "Full-Time", hire_date: str = None):
         """Add a new employee to the system"""
@@ -364,6 +371,8 @@ class TimeClockData:
         
         if not employee["clocked_in"]:
             return False, f"{employee['name']} is not clocked in!"
+        if employee.get("on_break"):
+            return False, "End the current break before clocking out."
         
         clock_out_time = datetime.now().isoformat()
         entry_index = employee["current_entry"]
@@ -685,6 +694,10 @@ class TimeClockData:
         
         # Delete all time entries for this employee
         self.data["time_entries"] = [e for e in self.data["time_entries"] if e["employee_id"] != employee_id]
+        for index, entry in enumerate(self.data["time_entries"]):
+            remaining = self.data["employees"].get(entry["employee_id"])
+            if remaining and remaining.get("clocked_in") and entry.get("clock_out") is None:
+                remaining["current_entry"] = index
         
         # Delete employee
         del self.data["employees"][employee_id]
@@ -765,7 +778,7 @@ class TimeClockData:
             entry = item["entry"]
             entry_date = item["clock_in_dt"]
 
-            if not (start_date <= entry_date <= end_date):
+            if not (start_date.date() <= entry_date.date() <= end_date.date()):
                 continue
 
             emp = self.data["employees"].get(entry["employee_id"])
@@ -816,7 +829,7 @@ class TimeClockData:
                     continue
             
             # Check if leave falls in date range
-            if start_date <= leave_start <= end_date:
+            if start_date.date() <= leave_start.date() <= end_date.date():
                 emp = self.data["employees"].get(leave["employee_id"])
                 if emp:
                     regular_pay = leave["hours"] * emp["hourly_rate"]
@@ -862,7 +875,7 @@ class TimeClockData:
         balance_key = self.leave_balance_key(leave_type)
         if balance_key is None:
             return False, "Invalid leave type!"
-        if hours <= 0:
+        if not math.isfinite(hours) or hours <= 0:
             return False, "Leave hours must be greater than zero!"
         
         employee = self.data["employees"][employee_id]
@@ -928,8 +941,14 @@ class TimeClockData:
         
         # Deduct from balance
         balance_key = self.leave_balance_key(request["leave_type"])
+        hours = request["hours"]
+        if not math.isfinite(hours) or hours <= 0:
+            return False, "Leave hours must be a positive, finite number."
         if balance_key is not None:
-            employee[balance_key] = employee.get(balance_key, 0) - request["hours"]
+            balance = employee.get(balance_key, 0)
+            if not math.isfinite(balance) or balance < hours:
+                return False, f"Insufficient {request['leave_type']} balance."
+            employee[balance_key] = balance - hours
         elif request["leave_type"] != "Holiday Pay":
             return False, "Invalid leave type!"
         
@@ -976,7 +995,7 @@ class TimeClockData:
                 return False, "Use one payroll date and enter up to 168 positive holiday hours for the week."
         elif balance_key is None:
             return False, "Invalid leave type!"
-        if hours <= 0:
+        if not math.isfinite(hours) or hours <= 0:
             return False, "Leave hours must be greater than zero!"
 
         try:
@@ -1045,6 +1064,8 @@ class TimeClockData:
             return False, "Invalid leave type!"
         
         old_balance = employee.get(balance_key, 0)
+        if not math.isfinite(hours) or not math.isfinite(old_balance + hours):
+            return False, "Enter a finite balance adjustment."
         employee[balance_key] = old_balance + hours
         
         self.save_data()
@@ -1131,6 +1152,7 @@ class TimeClockData:
         if employee and employee.get("current_entry") == entry_index:
             employee["clocked_in"] = False
             employee["current_entry"] = None
+            employee.update(on_break=False, break_start=None, break_type=None)
         
         # Adjust current_entry indices for other employees
         for emp in self.data["employees"].values():
@@ -1182,6 +1204,7 @@ class TimeClockData:
             entry["wages"] = 0
         
         if original_clock_out is None and entry.get("clock_out") is not None:
+            employee.update(on_break=False, break_start=None, break_type=None)
             employee["clocked_in"] = False
             employee["current_entry"] = None
 
@@ -2037,55 +2060,49 @@ class TimeClockGUI:
         tree_scrollbar.grid(row=1, column=1, sticky=(tk.N, tk.S))
         punches_tree.configure(yscrollcommand=tree_scrollbar.set)
 
-        calendar_widget = None
-        date_picker = None
-        marker_ids = []
-        if TkCalendar is not None:
-            calendar_widget = TkCalendar(
-                calendar_frame,
-                selectmode="day",
-                year=selected_date.year,
-                month=selected_date.month,
-                day=selected_date.day,
-                firstweekday="sunday",
-                date_pattern="mm/dd/yyyy",
-            )
-            calendar_widget.pack()
-            calendar_widget.tag_config("punches", background="#2980b9", foreground="white")
-        else:
-            date_picker = DateEntry(calendar_frame, width=16, date_pattern="mm/dd/yyyy", firstweekday="sunday")
-            date_picker.set_date(selected_date)
-            date_picker.pack(anchor=tk.W)
+        date_picker = DateEntry(calendar_frame, width=16, firstweekday="sunday")
+        date_picker.pack(anchor=tk.W)
+        month_grid = ttk.Frame(calendar_frame)
+        month_grid.pack(pady=8)
 
-        def get_selected_date():
-            if calendar_widget is not None:
-                return calendar_widget.selection_get()
-            return date_picker.get_date()
+        def select_day(day):
+            date_picker.set_date(day)
+            refresh_punch_markers()
+            refresh_punch_list()
+
+        def change_month(direction):
+            first = date_picker.get_date().replace(day=1)
+            offset = -1 if direction < 0 else calendar.monthrange(first.year, first.month)[1]
+            select_day((first + timedelta(days=offset)).replace(day=1))
 
         def refresh_punch_markers():
-            if calendar_widget is None:
-                return
-
-            if marker_ids:
-                calendar_widget.calevent_remove(*marker_ids)
-                marker_ids.clear()
-
-            month, year = calendar_widget.get_displayed_month()
-            punch_counts = {}
+            for widget in month_grid.winfo_children():
+                widget.destroy()
+            chosen = date_picker.get_date()
+            punch_days = set()
             for entry in self.data_manager.data.get("time_entries", []):
                 try:
                     punch_date = datetime.fromisoformat(entry["clock_in"]).date()
                 except (KeyError, TypeError, ValueError):
                     continue
-                if punch_date.month == month and punch_date.year == year:
-                    punch_counts[punch_date] = punch_counts.get(punch_date, 0) + 1
-
-            for punch_date, count in punch_counts.items():
-                text = f"{count} punch" if count == 1 else f"{count} punches"
-                marker_ids.append(calendar_widget.calevent_create(punch_date, text, tags="punches"))
+                punch_days.add(punch_date)
+            ttk.Button(month_grid, text='<', width=3, command=lambda: change_month(-1)).grid(row=0, column=0)
+            ttk.Label(month_grid, text=chosen.strftime('%B %Y')).grid(row=0, column=1, columnspan=5)
+            ttk.Button(month_grid, text='>', width=3, command=lambda: change_month(1)).grid(row=0, column=6)
+            for column, label in enumerate(('Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa')):
+                ttk.Label(month_grid, text=label).grid(row=1, column=column)
+            for row, week in enumerate(calendar.Calendar(firstweekday=6).monthdayscalendar(chosen.year, chosen.month), 2):
+                for column, number in enumerate(week):
+                    if number:
+                        day = chosen.replace(day=number)
+                        button = ttk.Button(month_grid, text=f'{number}{"*" if day in punch_days else ""}', width=3,
+                                            command=lambda value=day: select_day(value))
+                        button.grid(row=row, column=column)
+                        if day == chosen:
+                            button.state(['pressed'])
 
         def refresh_punch_list(_event=None):
-            chosen_date = get_selected_date()
+            chosen_date = date_picker.get_date()
             date_label.config(text=chosen_date.strftime("%A, %m/%d/%Y"))
 
             for row_id in punches_tree.get_children():
@@ -2124,12 +2141,7 @@ class TimeClockGUI:
             count_text = f"{punch_count} punch{'es' if punch_count != 1 else ''}"
             date_label.config(text=f"{chosen_date.strftime('%A, %m/%d/%Y')} | {count_text}")
 
-        if calendar_widget is not None:
-            calendar_widget.bind("<<CalendarSelected>>", refresh_punch_list)
-            calendar_widget.bind("<<CalendarMonthChanged>>", lambda _event: refresh_punch_markers())
-        else:
-            ttk.Button(calendar_frame, text="Show Date", command=refresh_punch_list).pack(anchor=tk.W, pady=(8, 0))
-            date_picker.bind("<<DateEntrySelected>>", lambda _event: refresh_punch_list())
+        date_picker.bind("<<DateEntrySelected>>", lambda _event: select_day(date_picker.get_date()))
 
         def refresh_when_opened(_event=None):
             if self.notebook.select() == str(tab):

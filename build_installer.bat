@@ -17,7 +17,14 @@ echo Building Time Clock version %APP_VERSION%
 if not exist dist mkdir dist
 if not exist build mkdir build
 
-python -m PyInstaller --clean --noconfirm time_clock.spec
+set "BUILD_PYTHON=python"
+if exist ".venv\Scripts\python.exe" set "BUILD_PYTHON=.venv\Scripts\python.exe"
+"%BUILD_PYTHON%" -c "import tkinter, truststore, PyInstaller"
+if errorlevel 1 (
+    echo Install PyInstaller and requirements.txt in the build environment first.
+    exit /b 1
+)
+"%BUILD_PYTHON%" -m PyInstaller --clean --noconfirm time_clock.spec
 
 if errorlevel 1 (
     echo.
@@ -37,7 +44,7 @@ if not defined ISCC_EXE (
     echo.
     echo Inno Setup compiler not found. Skipping installer build.
     echo Install Inno Setup 6 to compile the installer automatically.
-    exit /b 0
+    exit /b 1
 )
 
 "%ISCC_EXE%" "/DMyAppVersion=%APP_VERSION%" "Time Clock Installer.iss"

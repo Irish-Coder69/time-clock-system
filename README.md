@@ -13,7 +13,7 @@ A comprehensive time clock application that tracks employee hours and calculates
 
 ## Installation
 
-No installation required! Just make sure you have Python 3.6 or later installed.
+For Windows, download the installer from [the latest release](https://github.com/Irish-Coder69/time-clock-system/releases/latest). No separate Python installation is required. To run from source, use Python 3.10 or later with Tk support.
 
 Install dependencies:
 
@@ -48,7 +48,7 @@ The installer now packages the app in one directory instead of a single extracte
 
 ## Usage
 
-Run the program:
+Start the desktop app with `run_time_clock.bat`. For the command-line interface:
 
 ```bash
 python time_clock.py
@@ -91,7 +91,7 @@ python time_clock.py
 
 ## Data Storage
 
-All data is stored in `time_clock_data.json` in the same directory as the program. This file includes:
+The desktop and command-line apps share `%LOCALAPPDATA%\Time Clock\time_clock_data.json` on Windows. This file includes:
 
 - Employee records (ID, name, hourly rate, current status)
 - Time entries (clock in/out times, hours worked, wages)
@@ -103,10 +103,12 @@ All data is stored in `time_clock_data.json` in the same directory as the progra
 Wages are automatically calculated when an employee clocks out:
 
 ```text
-Wages = Hours Worked × Hourly Rate
+Wages = Regular Hours × Hourly Rate + Overtime Hours × Overtime Rate
 ```
 
 ### Time Tracking
+
+Unpaid breaks are excluded. Worked hours over 40 in the configured workweek earn overtime. Holiday hours entered under **Leave Management → Add Holiday Hours** go directly to payroll at the regular rate and do not count toward the overtime threshold.
 
 - Clock-in time is recorded when an employee clocks in
 - Clock-out time is recorded when an employee clocks out
@@ -129,8 +131,7 @@ The system prevents:
 
 ## Requirements
 
-- Python 3.6+
-- External dependency: `tkcalendar`
+- Source builds: Python 3.10+ with Tk and the packages in `requirements.txt`
 
 ## License
 

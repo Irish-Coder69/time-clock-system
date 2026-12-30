@@ -3,30 +3,13 @@ Time Clock Program with Hourly Wage Tracking
 Tracks employee clock in/out times and calculates wages
 """
 
-import json
-import os
 from datetime import datetime
-from typing import Dict, List, Optional
+from typing import Optional
 
-from time_clock_paths import get_data_file_path
+from time_clock_gui import TimeClockData
 
 
-class TimeClock:
-    def __init__(self, data_file: str = None):
-        self.data_file = data_file if data_file is not None else get_data_file_path()
-        self.data = self.load_data()
-    
-    def load_data(self) -> Dict:
-        """Load time clock data from JSON file"""
-        if os.path.exists(self.data_file):
-            with open(self.data_file, 'r') as f:
-                return json.load(f)
-        return {"employees": {}, "time_entries": []}
-    
-    def save_data(self):
-        """Save time clock data to JSON file"""
-        with open(self.data_file, 'w') as f:
-            json.dump(self.data, f, indent=2)
+class TimeClock(TimeClockData):
     
     def add_employee(self, employee_id: str, name: str, hourly_rate: float):
         """Add a new employee to the system"""
@@ -58,76 +41,15 @@ class TimeClock:
     
     def clock_in(self, employee_id: str):
         """Clock in an employee"""
-        if employee_id not in self.data["employees"]:
-            print(f"Employee {employee_id} not found!")
-            return False
-        
-        employee = self.data["employees"][employee_id]
-        
-        if employee["clocked_in"]:
-            print(f"{employee['name']} is already clocked in!")
-            return False
-        
-        clock_in_time = datetime.now().isoformat()
-        employee["clocked_in"] = True
-        employee["current_entry"] = len(self.data["time_entries"])
-        
-        entry = {
-            "employee_id": employee_id,
-            "name": employee["name"],
-            "clock_in": clock_in_time,
-            "clock_out": None,
-            "hours_worked": 0,
-            "hourly_rate": employee["hourly_rate"],
-            "wages": 0
-        }
-        
-        self.data["time_entries"].append(entry)
-        self.save_data()
-        
-        print(f"{employee['name']} clocked in at {datetime.fromisoformat(clock_in_time).strftime('%Y-%m-%d %I:%M:%S %p')}")
-        return True
+        success, message = super().clock_in(employee_id)
+        print(message)
+        return success
     
     def clock_out(self, employee_id: str):
         """Clock out an employee and calculate wages"""
-        if employee_id not in self.data["employees"]:
-            print(f"Employee {employee_id} not found!")
-            return False
-        
-        employee = self.data["employees"][employee_id]
-        
-        if not employee["clocked_in"]:
-            print(f"{employee['name']} is not clocked in!")
-            return False
-        
-        clock_out_time = datetime.now().isoformat()
-        entry_index = employee["current_entry"]
-        entry = self.data["time_entries"][entry_index]
-        
-        # Calculate hours worked
-        clock_in_dt = datetime.fromisoformat(entry["clock_in"])
-        clock_out_dt = datetime.fromisoformat(clock_out_time)
-        hours_worked = (clock_out_dt - clock_in_dt).total_seconds() / 3600
-        
-        # Calculate wages
-        wages = hours_worked * employee["hourly_rate"]
-        
-        # Update entry
-        entry["clock_out"] = clock_out_time
-        entry["hours_worked"] = round(hours_worked, 2)
-        entry["wages"] = round(wages, 2)
-        
-        # Update employee status
-        employee["clocked_in"] = False
-        employee["current_entry"] = None
-        
-        self.save_data()
-        
-        print(f"\n{employee['name']} clocked out at {clock_out_dt.strftime('%Y-%m-%d %I:%M:%S %p')}")
-        print(f"Hours worked: {entry['hours_worked']:.2f}")
-        print(f"Hourly rate: ${entry['hourly_rate']:.2f}")
-        print(f"Wages earned: ${entry['wages']:.2f}\n")
-        return True
+        success, message = super().clock_out(employee_id)
+        print(message)
+        return success
     
     def view_employee_status(self, employee_id: str):
         """View current status of an employee"""
@@ -194,23 +116,14 @@ class TimeClock:
     
     def calculate_total_wages(self, employee_id: Optional[str] = None):
         """Calculate total wages, optionally for a specific employee"""
-        entries = self.data["time_entries"]
-        
-        if employee_id:
-            entries = [e for e in entries if e["employee_id"] == employee_id]
-            employee_name = self.data["employees"].get(employee_id, {}).get("name", "Unknown")
-        
-        completed_entries = [e for e in entries if e["clock_out"] is not None]
-        
-        if not completed_entries:
+        total_hours, total_wages, count = super().calculate_total_wages(employee_id)
+        if not count:
             print("No completed time entries found.")
             return
         
-        total_hours = sum(e["hours_worked"] for e in completed_entries)
-        total_wages = sum(e["wages"] for e in completed_entries)
-        
         print("\n--- Wage Summary ---")
         if employee_id:
+            employee_name = self.data["employees"].get(employee_id, {}).get("name", "Unknown")
             print(f"Employee: {employee_name} ({employee_id})")
         else:
             print("All Employees")
