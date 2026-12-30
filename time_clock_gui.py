@@ -8,6 +8,8 @@ import json
 import calendar
 import os
 import shutil
+import ssl
+import truststore
 import tkinter as tk
 from pathlib import Path
 import urllib.error
@@ -858,10 +860,7 @@ class TimeClockData:
             return False, "Employee not found!"
 
         balance_key = self.leave_balance_key(leave_type)
-        if leave_type == "Holiday Pay":
-            if start_date != end_date or not 0 < hours <= 24:
-                return False, "For holiday pay, select the same start and end date and enter up to 24 positive hours."
-        elif balance_key is None:
+        if balance_key is None:
             return False, "Invalid leave type!"
         if hours <= 0:
             return False, "Leave hours must be greater than zero!"
@@ -874,6 +873,20 @@ class TimeClockData:
         if balance_key is not None and current_balance < hours:
             return False, f"Insufficient {leave_type} balance! Available: {current_balance:.2f} hours"
         
+        request = self._save_paid_time(employee_id, leave_type, start_date, end_date, hours, reason, "Pending")
+        return True, f"Leave request submitted successfully! Request ID: {request['request_id']}"
+
+    def add_holiday_hours(self, employee_id, pay_date, hours):
+        if employee_id not in self.data["employees"]:
+            return False, "Select an employee."
+        if not 0 < hours <= 168:
+            return False, "Enter more than zero and no more than 168 hours for the week."
+        day = pay_date.strftime('%m/%d/%Y')
+        self._save_paid_time(employee_id, "Holiday Pay", day, day, hours, "", "Approved")
+        return True, f"Added {hours:g} holiday hours to payroll."
+
+    def _save_paid_time(self, employee_id, leave_type, start_date, end_date, hours, reason, status):
+        employee = self.data["employees"][employee_id]
         existing_request_ids = (
             int(item.get("request_id", 0))
             for item in self.data["leave_requests"]
@@ -888,16 +901,16 @@ class TimeClockData:
             "end_date": end_date,
             "hours": hours,
             "reason": reason,
-            "status": "Pending",
+            "status": status,
             "submitted_date": datetime.now().strftime('%m/%d/%Y'),
             "approved_by": None,
-            "approved_date": None
+            "approved_date": datetime.now().strftime('%m/%d/%Y') if status == "Approved" else None
         }
         
         self.data["leave_requests"].append(request)
         self.save_data()
         
-        return True, f"Leave request submitted successfully! Request ID: {request['request_id']}"
+        return request
     
     def approve_leave_request(self, request_id: int, approver_name: str):
         """Approve a leave request"""
@@ -959,8 +972,8 @@ class TimeClockData:
 
         balance_key = self.leave_balance_key(leave_type)
         if leave_type == "Holiday Pay":
-            if start_date != end_date or not 0 < hours <= 24:
-                return False, "For holiday pay, select the same start and end date and enter up to 24 positive hours."
+            if start_date != end_date or not 0 < hours <= 168:
+                return False, "Use one payroll date and enter up to 168 positive holiday hours for the week."
         elif balance_key is None:
             return False, "Invalid leave type!"
         if hours <= 0:
@@ -1479,7 +1492,7 @@ class TimeClockGUI:
         leave_type_frame = ttk.Frame(left_frame)
         leave_type_frame.grid(row=1, column=1, sticky=(tk.W, tk.E), pady=5)
         
-        self.leave_type_combo = ttk.Combobox(leave_type_frame, state='readonly', width=15, values=["PTO", "Sick", "Vacation", "Holiday Pay"])
+        self.leave_type_combo = ttk.Combobox(leave_type_frame, state='readonly', width=15, values=["PTO", "Sick", "Vacation"])
         self.leave_type_combo.pack(side=tk.LEFT)
         self.leave_type_combo.current(0)
         self.leave_type_combo.bind('<<ComboboxSelected>>', self.update_leave_balance)
@@ -1512,6 +1525,7 @@ class TimeClockGUI:
         
         ttk.Button(left_frame, text="📤 Submit Request", command=self.submit_leave_request).grid(row=6, column=0, columnspan=2, pady=(15, 5))
         ttk.Button(left_frame, text="⚙️ Adjust PTO Balance", command=self.adjust_pto_dialog).grid(row=7, column=0, columnspan=2, pady=5)
+        ttk.Button(left_frame, text="Add Holiday Hours", command=self.holiday_hours_dialog).grid(row=8, column=0, columnspan=2, pady=5)
         
         # Right side - Pending Requests
         right_frame = ttk.LabelFrame(tab, text="Pending Leave Requests", padding="15")
@@ -3942,6 +3956,43 @@ class TimeClockGUI:
         
         messagebox.showinfo("Success", f"Payroll report exported to {filename}")
     
+    def holiday_hours_dialog(self):
+        dialog = tk.Toplevel(self.root)
+        dialog.title("Add Holiday Hours to Payroll")
+        dialog.transient(self.root)
+        dialog.grab_set()
+        frame = ttk.Frame(dialog, padding=16)
+        frame.pack()
+        employees = {f"{key} - {emp['name']}": key for key, emp in self.data_manager.get_all_employees().items()}
+        employee = ttk.Combobox(frame, values=list(employees), state='readonly', width=32)
+        employee.set(self.leave_employee_combo.get())
+        day = DateEntry(frame, date_pattern='mm/dd/yyyy', firstweekday='sunday')
+        hours = ttk.Entry(frame)
+        week_label = ttk.Label(frame)
+        for row, (label, widget) in enumerate((("Employee:", employee), ("Holiday date:", day), ("Pay week:", week_label), ("Holiday hours:", hours))):
+            ttk.Label(frame, text=label).grid(row=row, column=0, sticky=tk.W, padx=4, pady=5)
+            widget.grid(row=row, column=1, sticky=tk.W, padx=4, pady=5)
+
+        def show_week(event=None):
+            start = self.data_manager._week_start_date(datetime.combine(day.get_date(), datetime.min.time()))
+            week_label.config(text=f"{start:%m/%d/%Y} to {start + timedelta(days=6):%m/%d/%Y}")
+
+        def save():
+            try:
+                success, message = self.data_manager.add_holiday_hours(employees.get(employee.get()), day.get_date(), float(hours.get()))
+            except ValueError:
+                success, message = False, "Enter a valid holiday date and number of hours."
+            if success:
+                dialog.destroy()
+                messagebox.showinfo("Holiday Pay", message, parent=self.root)
+            else:
+                messagebox.showerror("Holiday Pay", message, parent=dialog)
+
+        day.bind('<<DateEntrySelected>>', show_week)
+        day.bind('<FocusOut>', show_week, add='+')
+        show_week()
+        ttk.Button(frame, text="Add to Payroll", command=save).grid(row=4, column=1, sticky=tk.E, pady=8)
+
     def submit_leave_request(self):
         """Submit a leave request"""
         selection = self.leave_employee_combo.get()
@@ -6231,7 +6282,8 @@ Alt+5 - Employee Management Tab
             return
 
         release_page = f"https://github.com/{repo}/releases"
-        release_candidates = []
+        release_data = None
+        lookup_error = "GitHub did not return a published release for this repository."
 
         for release_api in (
             f"https://api.github.com/repos/{repo}/releases/latest",
@@ -6246,13 +6298,13 @@ Alt+5 - Employee Management Tab
             )
 
             try:
-                with urllib.request.urlopen(request, timeout=8) as response:
+                with urllib.request.urlopen(request, timeout=12, context=truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)) as response:
                     payload = json.loads(response.read().decode("utf-8"))
-            except urllib.error.HTTPError:
+            except urllib.error.HTTPError as exc:
+                lookup_error = f"GitHub returned HTTP {exc.code}: {exc.reason}."
                 continue
-            except (urllib.error.URLError, TimeoutError):
-                break
-            except json.JSONDecodeError:
+            except (OSError, ValueError) as exc:
+                lookup_error = f"Could not check GitHub for updates:\n{exc}"
                 break
 
             if isinstance(payload, list):
@@ -6263,17 +6315,14 @@ Alt+5 - Employee Management Tab
                 if release_candidates:
                     release_data = release_candidates[0]
                     break
-            else:
+            elif isinstance(payload, dict):
                 release_data = payload
                 break
-        else:
-            release_data = None
 
         if not release_data:
             open_page = messagebox.askyesno(
                 "Check for Updates",
-                "GitHub did not return a published release for this repository.\n\n"
-                "Open the GitHub Releases page instead?"
+                f"{lookup_error}\n\nOpen the GitHub Releases page instead?"
             )
             if open_page:
                 webbrowser.open(release_page)
@@ -6361,7 +6410,7 @@ Alt+5 - Employee Management Tab
         )
 
         try:
-            with urllib.request.urlopen(request, timeout=30) as response, open(save_path, "wb") as output_file:
+            with urllib.request.urlopen(request, timeout=30, context=truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)) as response, open(save_path, "wb") as output_file:
                 shutil.copyfileobj(response, output_file)
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
             messagebox.showerror("Download Update", f"Could not download installer:\n{exc}")
